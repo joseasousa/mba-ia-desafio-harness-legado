@@ -24,7 +24,7 @@ const uploads = resolve('.balcao/uploads')
 const shared = 'balcao-db-' + hash(common)
 const project = 'balcao-app-' + hash(root)
 const database = 'balcao_' + hash(root)
-const env = { ...process.env, BALCAO_DATABASE: database, BALCAO_SHARED: shared }
+const env = { ...process.env, BALCAO_DATABASE: database, BALCAO_SHARED: shared, BALCAO_PROJECT: project }
 
 function compose(name, file, args, capture = false) {
   return run('docker', ['compose', '--project-name', name, '-f', file, ...args], { capture, env })
@@ -110,7 +110,7 @@ function up() {
     run('docker', ['compose', '--project-name', shared, '-f', 'docker-compose.yml',
       'exec', '-T', 'db', 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'balcao', '-d', 'postgres'],
     { input: sql, stdio: ['pipe', 'inherit', 'inherit'] })
-    app('build')
+    app('build', 'api', 'web')
     app('run', '--rm', '--no-deps', 'migrate')
     app('up', '-d', '--wait', '--wait-timeout', '90', 'api', 'worker', 'web')
     console.log(`API: http://${port('api', '4000')}\nFront: http://${port('web', '5173')}\nBanco: ${database}\nAnexos: ${uploads}`)

@@ -52,7 +52,10 @@ try {
     'node_modules/vitest/vitest.mjs', 'run', '--reporter=json', '--outputFile=' + resultFile,
   ], () => {
     for (const test of JSON.parse(readFileSync(resultFile, 'utf8')).testResults) {
-      if (test.status === 'failed') report('G3', test.name)
+      if (test.status !== 'failed') continue
+      const failures = test.assertionResults.filter(assertion => assertion.status === 'failed')
+      if (!failures.length) report('G3', test.name)
+      for (const failure of failures) report('G3', test.name, failure.fullName.replace(/\s+/g, ' '))
     }
   })
 } finally {
@@ -90,6 +93,34 @@ function architecture() {
       const src = within(file, `${pkg}/src`)
       const edges = new Set()
       if (src) graph.set(file, edges)
+      const checkEnvironment = src && !within(file, `${pkg}/src/config`)
+      const processNames = new Set(['process'])
+      function envViolation(node) {
+        report('G5', file, String(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1))
+      }
+      if (checkEnvironment && pkg === 'api') {
+        for (const statement of source.statements) {
+          if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier)) continue
+          if (!['process', 'node:process'].includes(statement.moduleSpecifier.text)) continue
+          const clause = statement.importClause
+          if (clause?.name) processNames.add(clause.name.text)
+          const bindings = clause?.namedBindings
+          if (bindings && ts.isNamespaceImport(bindings)) processNames.add(bindings.name.text)
+          if (bindings && ts.isNamedImports(bindings)) {
+            for (const element of bindings.elements) {
+              const imported = (element.propertyName ?? element.name).text
+              if (imported === 'default') processNames.add(element.name.text)
+              if (imported === 'env') envViolation(element)
+            }
+          }
+        }
+      }
+      function isEnvironmentBase(base) {
+        while (ts.isParenthesizedExpression(base)) base = base.expression
+        if (pkg === 'web') return ts.isMetaProperty(base) && base.keywordToken === ts.SyntaxKind.ImportKeyword
+        return (ts.isIdentifier(base) && processNames.has(base.text)) ||
+          (property(base, 'process') && ts.isIdentifier(base.expression) && ['global', 'globalThis'].includes(base.expression.text))
+      }
       function visit(node) {
         for (const literal of moduleNames(node)) {
           if (!literal || !ts.isStringLiteralLike(literal)) continue
@@ -104,12 +135,12 @@ function architecture() {
           if (pkg === 'web' && within(target, 'api')) report('G8', file, specifier)
           if (src && pkg === 'api' && prisma && !within(file, 'api/src/repositories')) report('G12', file, specifier)
         }
-        if (src && !within(file, `${pkg}/src/config`) && property(node, 'env')) {
-          const base = node.expression
-          const processEnv = (ts.isIdentifier(base) && base.text === 'process') ||
-            (property(base, 'process') && ts.isIdentifier(base.expression) && ['global', 'globalThis'].includes(base.expression.text))
-          if ((pkg === 'api' && processEnv) || (pkg === 'web' && ts.isMetaProperty(base) && base.keywordToken === ts.SyntaxKind.ImportKeyword)) {
-            report('G5', file, String(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1))
+        if (checkEnvironment && property(node, 'env') && isEnvironmentBase(node.expression)) envViolation(node)
+        if (checkEnvironment && ts.isVariableDeclaration(node) && node.initializer &&
+            ts.isObjectBindingPattern(node.name) && isEnvironmentBase(node.initializer)) {
+          for (const element of node.name.elements) {
+            const key = element.propertyName ?? element.name
+            if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === 'env') envViolation(element)
           }
         }
         if (src) {

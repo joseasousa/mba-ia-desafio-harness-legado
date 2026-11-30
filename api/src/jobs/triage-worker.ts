@@ -1,8 +1,12 @@
+import { rmSync, writeFileSync } from 'node:fs'
 import { runtime } from '../config/env'
 import { ticketRepository } from '../repositories/ticket-repository'
 import { classifyTicket } from '../integrations/ai-client'
 
 const interval = runtime.triageInterval
+const readinessFile = runtime.workerReadinessFile
+if (readinessFile) rmSync(readinessFile, { force: true })
+let ready = false
 
 async function runOnce() {
   const tickets = await ticketRepository.findPendingTriage()
@@ -22,6 +26,10 @@ async function runOnce() {
 async function loop() {
   try {
     await runOnce()
+    if (!ready && readinessFile) {
+      writeFileSync(readinessFile, '')
+      ready = true
+    }
   } catch (err) {
     console.log('erro no worker', err)
   }

@@ -1,6 +1,6 @@
 x-api: &backend
-  build: ./api
-  environment:
+  image: ${BALCAO_PROJECT:?}-backend
+  environment: &backend-env
     DATABASE_URL: postgresql://balcao:balcao@db:5432/${BALCAO_DATABASE:?}
     AI_MODE: ${AI_MODE:-fake}
     OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -15,6 +15,7 @@ services:
     command: ["sh", "-ec", "./node_modules/.bin/prisma migrate deploy && ./node_modules/.bin/tsx prisma/seed.ts"]
   api:
     <<: *backend
+    build: ./api
     command: ["./node_modules/.bin/tsx", "src/main.ts"]
     ports:
       - "127.0.0.1::4000"
@@ -29,7 +30,15 @@ services:
       retries: 30
   worker:
     <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_READINESS_FILE: /tmp/balcao-worker-ready
     command: ["./node_modules/.bin/tsx", "src/jobs/triage-worker.ts"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/balcao-worker-ready"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     depends_on:
       api:
         condition: service_healthy
