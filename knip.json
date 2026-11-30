@@ -1,0 +1,13 @@
+{
+  "workspaces": {
+    "api": {
+      "entry": ["src/main.ts", "src/jobs/triage-worker.ts", "prisma/seed.ts", "src/**/*.test.ts", "test/integration/**/*.ts"],
+      "project": ["src/**/*.{ts,tsx,mts,cts}", "prisma/**/*.ts", "test/**/*.ts", "*.mts"]
+    },
+    "web": {
+      "entry": ["src/main.tsx", "vite.config.ts"],
+      "project": ["src/**/*.{ts,tsx,mts,cts}", "vite.config.ts"]
+    }
+  },
+  "includeEntryExports": true
+}

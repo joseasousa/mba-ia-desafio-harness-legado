@@ -1,0 +1,186 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
+import ts from 'typescript'
+
+const root = process.cwd()
+const findings = new Set()
+const name = file => relative(root, resolve(root, file))
+const report = (id, file, detail = '') => findings.add(`${id} ${name(file)}${detail ? ` ${detail}` : ''}`)
+const packages = ['api', 'web']
+
+function run(id, file, cwd, command, args, parse) {
+  try {
+    const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+    const before = findings.size
+    if (result.error) throw result.error
+    parse(result.stdout)
+    if (result.status !== 0 && findings.size === before) {
+      report(id, file, 'falha na ferramenta')
+      console.error(result.stderr || result.stdout)
+    }
+  } catch (error) {
+    report(id, file, 'falha na ferramenta')
+    console.error(error.message)
+  }
+}
+
+for (const pkg of packages) {
+  run('G1', `${pkg}/tsconfig.json`, root, 'node', [
+    'node_modules/typescript/bin/tsc', '-p', `${pkg}/tsconfig.json`, '--noEmit', '--pretty', 'false',
+  ], output => {
+    for (const line of output.split('\n')) {
+      const match = line.match(/^(.+?)\((\d+,\d+)\): error (.+)$/)
+      if (match) report('G1', match[1], `${match[2]} ${match[3]}`)
+    }
+  })
+}
+
+run('G2', 'eslint.config.mjs', root, 'node', [
+  'node_modules/eslint/bin/eslint.js', '{api,web}/**/*.{ts,tsx,mts,cts}', '--max-warnings', '0', '-f', 'json',
+], output => {
+  for (const file of JSON.parse(output)) {
+    for (const message of file.messages) report('G2', file.filePath, `${message.line}:${message.column} ${message.message}`)
+  }
+})
+
+const testDirectory = mkdtempSync(join(tmpdir(), 'balcao-tests-'))
+try {
+  const resultFile = join(testDirectory, 'results.json')
+  run('G3', 'api/vitest.config.mts', resolve('api'), 'node', [
+    'node_modules/vitest/vitest.mjs', 'run', '--reporter=json', '--outputFile=' + resultFile,
+  ], () => {
+    for (const test of JSON.parse(readFileSync(resultFile, 'utf8')).testResults) {
+      if (test.status === 'failed') report('G3', test.name)
+    }
+  })
+} finally {
+  rmSync(testDirectory, { recursive: true, force: true })
+}
+
+function moduleNames(node) {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return [node.moduleSpecifier]
+  if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) return [node.moduleReference.expression]
+  if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) return [node.argument.literal]
+  if (ts.isCallExpression(node) && (
+    node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+    (ts.isIdentifier(node.expression) && node.expression.text === 'require')
+  )) return [node.arguments[0]]
+  return []
+}
+
+function property(node, key) {
+  return (ts.isPropertyAccessExpression(node) && node.name.text === key) ||
+    (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === key)
+}
+
+const within = (file, folder) => file.startsWith(folder + '/')
+const packageImport = (specifier, pkg) => specifier === pkg || within(specifier, pkg)
+function architecture() {
+  const graph = new Map()
+  for (const pkg of packages) {
+    const configFile = resolve(pkg, 'tsconfig.json')
+    const config = ts.readConfigFile(configFile, ts.sys.readFile)
+    const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, resolve(pkg))
+    const scan = ts.sys.readDirectory(resolve(pkg), ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'], ['**/node_modules/**', '**/dist/**'])
+    for (const absolute of scan) {
+      const file = name(absolute)
+      const source = ts.createSourceFile(absolute, readFileSync(absolute, 'utf8'), ts.ScriptTarget.Latest, true)
+      const src = within(file, `${pkg}/src`)
+      const edges = new Set()
+      if (src) graph.set(file, edges)
+      function visit(node) {
+        for (const literal of moduleNames(node)) {
+          if (!literal || !ts.isStringLiteralLike(literal)) continue
+          const specifier = literal.text
+          const found = ts.resolveModuleName(specifier, absolute, options, ts.sys).resolvedModule
+          const target = found ? name(found.resolvedFileName) : specifier.startsWith('.') ? name(resolve(absolute, '..', specifier)) : ''
+          if (src && within(target, `${pkg}/src`)) edges.add(target)
+          const prisma = packageImport(specifier, '@prisma/client')
+          if (within(file, 'api/src/http') && (prisma || within(target, 'api/src/repositories'))) report('G4', file, specifier)
+          if (within(file, 'api/src/services') && (['express', 'multer'].some(dep => packageImport(specifier, dep)) || within(target, 'api/src/http'))) report('G6', file, specifier)
+          if (packageImport(specifier, 'openai') && !within(file, 'api/src/integrations')) report('G7', file, specifier)
+          if (pkg === 'web' && within(target, 'api')) report('G8', file, specifier)
+          if (src && pkg === 'api' && prisma && !within(file, 'api/src/repositories')) report('G12', file, specifier)
+        }
+        if (src && !within(file, `${pkg}/src/config`) && property(node, 'env')) {
+          const base = node.expression
+          const processEnv = (ts.isIdentifier(base) && base.text === 'process') ||
+            (property(base, 'process') && ts.isIdentifier(base.expression) && ['global', 'globalThis'].includes(base.expression.text))
+          if ((pkg === 'api' && processEnv) || (pkg === 'web' && ts.isMetaProperty(base) && base.keywordToken === ts.SyntaxKind.ImportKeyword)) {
+            report('G5', file, String(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1))
+          }
+        }
+        if (src) {
+          for (const comment of [...(ts.getLeadingCommentRanges(source.text, node.pos) ?? []), ...(ts.getTrailingCommentRanges(source.text, node.end) ?? [])]) {
+            if (/@ts-(ignore|expect-error|nocheck)\b|eslint-disable\b/.test(source.text.slice(comment.pos, comment.end))) {
+              report('G11', file, String(source.getLineAndCharacterOfPosition(comment.pos).line + 1))
+            }
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
+  }
+  const index = new Map()
+  const low = new Map()
+  const stack = []
+  const onStack = new Set()
+  function visit(file) {
+    index.set(file, index.size)
+    low.set(file, index.get(file))
+    stack.push(file)
+    onStack.add(file)
+    const edges = graph.get(file) ?? new Set()
+    for (const edge of edges) {
+      if (!index.has(edge)) {
+        visit(edge)
+        low.set(file, Math.min(low.get(file), low.get(edge)))
+      } else if (onStack.has(edge)) {
+        low.set(file, Math.min(low.get(file), index.get(edge)))
+      }
+    }
+    if (low.get(file) !== index.get(file)) return
+    const component = []
+    let member
+    do {
+      member = stack.pop()
+      onStack.delete(member)
+      component.push(member)
+    } while (member !== file)
+    if (component.length > 1 || edges.has(file)) {
+      for (const cyclic of component) report('G9', cyclic)
+    }
+  }
+  for (const file of graph.keys()) {
+    if (!index.has(file)) visit(file)
+  }
+}
+try {
+  architecture()
+} catch (error) {
+  report('G4–G9/G11/G12', 'scripts/gates.mjs', 'falha na análise')
+  console.error(error)
+}
+
+run('G10', 'knip.json', root, 'node', [
+  'node_modules/knip/bin/knip.js', '--reporter', 'json', '--no-config-hints', '--no-exit-code', '--workspace', 'api', '--workspace', 'web',
+], output => {
+  const { files, issues } = JSON.parse(output)
+  for (const file of files) {
+    if (packages.some(pkg => within(file, pkg))) report('G10', file, 'arquivo sem uso')
+  }
+  for (const issue of issues) {
+    if (!packages.some(pkg => within(issue.file, pkg))) continue
+    for (const [kind, entries] of Object.entries(issue)) {
+      if (!Array.isArray(entries)) continue
+      for (const entry of entries) report('G10', issue.file, `${kind} ${entry.name}`)
+    }
+  }
+})
+
+for (const finding of [...findings].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) console.error(finding)
+if (findings.size) process.exitCode = 1
+else console.log('G1–G12 passaram.')
