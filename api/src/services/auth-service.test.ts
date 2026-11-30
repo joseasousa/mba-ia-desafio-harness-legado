@@ -3,7 +3,7 @@ import { AuthService, EmailTakenError, InvalidCredentialsError } from './auth-se
 import { NewUser, UserRepository } from '../repositories/user-repository'
 
 class FakeUserRepository implements UserRepository {
-  users: any[] = []
+  users: NonNullable<Awaited<ReturnType<UserRepository['findById']>>>[] = []
 
   async findById(id: string) {
     return this.users.find((u) => u.id === id) || null
@@ -13,8 +13,8 @@ class FakeUserRepository implements UserRepository {
     return this.users.find((u) => u.email === email) || null
   }
 
-  async create(data: NewUser): Promise<any> {
-    const user = { id: `u${this.users.length + 1}`, role: 'customer', createdAt: new Date(), ...data }
+  async create(data: NewUser) {
+    const user = { id: `u${this.users.length + 1}`, createdAt: new Date(), ...data, role: data.role ?? 'customer' }
     this.users.push(user)
     return user
   }

@@ -1,0 +1,56 @@
+x-api: &backend
+  build: ./api
+  environment:
+    DATABASE_URL: postgresql://balcao:balcao@db:5432/${BALCAO_DATABASE:?}
+    AI_MODE: ${AI_MODE:-fake}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    UPLOAD_DIR: /uploads
+  labels:
+    dev.balcao.shared: ${BALCAO_SHARED:?}
+  networks: [default, postgres]
+
+services:
+  migrate:
+    <<: *backend
+    command: ["sh", "-ec", "./node_modules/.bin/prisma migrate deploy && ./node_modules/.bin/tsx prisma/seed.ts"]
+  api:
+    <<: *backend
+    command: ["./node_modules/.bin/tsx", "src/main.ts"]
+    ports:
+      - "127.0.0.1::4000"
+    volumes:
+      - type: bind
+        source: ./.balcao/uploads
+        target: /uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  worker:
+    <<: *backend
+    command: ["./node_modules/.bin/tsx", "src/jobs/triage-worker.ts"]
+    depends_on:
+      api:
+        condition: service_healthy
+  web:
+    build: ./web
+    environment:
+      BALCAO_API_PROXY: http://api:4000
+    ports:
+      - "127.0.0.1::5173"
+    labels:
+      dev.balcao.shared: ${BALCAO_SHARED:?}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  postgres:
+    external: true
+    name: ${BALCAO_SHARED:?}_default

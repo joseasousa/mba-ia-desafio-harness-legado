@@ -1,7 +1,22 @@
-import { app } from './http/app'
+import { runtime } from './config/env'
+import { createApp } from './http/app'
+import { attachmentRepository } from './repositories/attachment-repository'
+import { replyRepository } from './repositories/reply-repository'
+import { ticketRepository } from './repositories/ticket-repository'
+import { userRepository } from './repositories/user-repository'
+import { AttachmentService } from './services/attachment-service'
+import { AuthService } from './services/auth-service'
+import { systemService } from './services/system-service'
+import { TicketService } from './services/ticket-service'
 
-const port = process.env.PORT || 4000
+const tickets = new TicketService(ticketRepository, replyRepository)
+const app = createApp({
+  auth: new AuthService(userRepository),
+  tickets,
+  attachments: new AttachmentService(attachmentRepository, tickets),
+  system: systemService,
+})
 
-app.listen(port, () => {
-  console.log(`API rodando em http://localhost:${port}`)
+app.listen(runtime.port, () => {
+  console.log(`API rodando em http://localhost:${runtime.port}`)
 })

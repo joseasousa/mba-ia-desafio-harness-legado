@@ -5,4 +5,15 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 })
 
-export const env = schema.parse(process.env)
+export function databaseConfig() {
+  return schema.parse(process.env)
+}
+
+export const runtime = {
+  port: process.env.PORT || 4000,
+  jwtSecret: process.env.JWT_SECRET || 'dev-secret',
+  uploadDir: process.env.UPLOAD_DIR || '/tmp/balcao/uploads',
+  triageInterval: Number(process.env.TRIAGE_INTERVAL_MS || 2000),
+  aiMode: process.env.AI_MODE || 'fake',
+  openaiKey: process.env.OPENAI_API_KEY,
+}

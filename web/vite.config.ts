@@ -6,5 +6,6 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    proxy: { '/api': process.env.BALCAO_API_PROXY || 'http://localhost:4000' },
   },
 })
