@@ -76,7 +76,7 @@ function prepareGates() {
     const version = hash(Buffer.concat([manifest, Buffer.from(process.version)]))
     if (existsSync(marker) && readFileSync(marker, 'utf8') === version) continue
     run('npm', ['ci', '--no-audit', '--no-fund'], { cwd: dir })
-    if (dir === 'api') run('node', ['node_modules/prisma/build/index.js', 'generate'], { cwd: dir })
+    if (dir === 'api') run(process.execPath, ['node_modules/prisma/build/index.js', 'generate'], { cwd: dir })
     writeFileSync(marker, version)
   }
   git('config', 'core.hooksPath', '.githooks')

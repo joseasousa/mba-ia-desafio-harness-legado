@@ -1,0 +1,3 @@
+import { classifyFake } from '../../integrations/ai-client'
+
+export const example = classifyFake

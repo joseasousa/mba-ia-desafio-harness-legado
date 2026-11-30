@@ -52,10 +52,11 @@ Rode `./scripts/down` dentro de cada cópia que quiser encerrar. A última desci
 | G10 | Sem arquivos, exports, tipos exportados ou dependências sem uso | Knip |
 | G11 | Sem diretivas de supressão TypeScript ou ESLint no código-fonte | Comentários da AST do TypeScript |
 | G12 | Prisma importado apenas nos repositórios em `api/src` | AST do TypeScript |
+| G13 | Camada HTTP sem imports diretos de `api/src/integrations` | AST e resolvedor do TypeScript |
 
-G11 mantém as violações visíveis para o próximo agente. G12 impede que um novo worker ou serviço volte a acessar o Prisma diretamente.
+G11 mantém as violações visíveis para o próximo agente. G12 impede que um novo worker ou serviço volte a acessar o Prisma diretamente. G13 mantém clientes externos e prompts encapsulados atrás dos serviços.
 
-Para conferir as duas regras próprias, aplique cada exemplo em uma árvore limpa. O primeiro comando de gates deve incluir `G11`, o segundo deve incluir `G12`. Ambos retornam um código de falha.
+Para conferir as regras próprias, aplique cada exemplo em uma árvore limpa. Cada comando de gates deve incluir o ID correspondente (`G11`, `G12` e `G13`) e retornar um código de falha.
 
 ```sh
 cp docs/violacoes/G11.ts.modelo api/src/services/exemplo-g11.ts
@@ -65,6 +66,10 @@ rm api/src/services/exemplo-g11.ts
 cp docs/violacoes/G12.ts.modelo api/src/services/exemplo-g12.ts
 ./scripts/gates
 rm api/src/services/exemplo-g12.ts
+
+cp docs/violacoes/G13.ts.modelo api/src/http/routes/exemplo-g13.ts
+./scripts/gates
+rm api/src/http/routes/exemplo-g13.ts
 ```
 
 Com as dependências instaladas e a árvore limpa, confira as regras obrigatórias:
@@ -79,7 +84,7 @@ Para validar o contrato HTTP, use a suíte do [repositório base](https://github
 
 - As worktrees do mesmo clone compartilham um Postgres. Cada projeto Compose de aplicação tem seu banco, API, worker e front. O Docker escolhe as portas em loopback. O proxy do front encaminha as requisições para a API da mesma cópia.
 - A seed usa uma transação e chaves estáveis. A descida preserva o volume do Postgres e a pasta de anexos de cada cópia.
-- O ponto de entrada monta os serviços e os passa aos routers. Repositórios concentram acesso ao Prisma, a camada HTTP adapta os uploads e as integrações concentram o uso do SDK de IA. A configuração de ambiente ganhou um ponto de entrada em cada aplicação.
+- O ponto de entrada monta os serviços e os passa aos routers. Repositórios concentram acesso ao Prisma, a camada HTTP adapta os uploads sem importar integrações diretamente e as integrações concentram o uso do SDK de IA. A configuração de ambiente ganhou um ponto de entrada em cada aplicação.
 - O [AGENTS.md](AGENTS.md) indexa os comandos e as regras de camada. O [CLAUDE.md](CLAUDE.md) aponta para ele, e este README concentra os detalhes de operação.
 
 ## Incidentes

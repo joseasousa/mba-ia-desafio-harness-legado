@@ -27,7 +27,7 @@ function run(id, file, cwd, command, args, parse) {
 }
 
 for (const pkg of packages) {
-  run('G1', `${pkg}/tsconfig.json`, root, 'node', [
+  run('G1', `${pkg}/tsconfig.json`, root, process.execPath, [
     'node_modules/typescript/bin/tsc', '-p', `${pkg}/tsconfig.json`, '--noEmit', '--pretty', 'false',
   ], output => {
     for (const line of output.split('\n')) {
@@ -37,7 +37,7 @@ for (const pkg of packages) {
   })
 }
 
-run('G2', 'eslint.config.mjs', root, 'node', [
+run('G2', 'eslint.config.mjs', root, process.execPath, [
   'node_modules/eslint/bin/eslint.js', '{api,web}/**/*.{ts,tsx,mts,cts}', '--max-warnings', '0', '-f', 'json',
 ], output => {
   for (const file of JSON.parse(output)) {
@@ -48,7 +48,7 @@ run('G2', 'eslint.config.mjs', root, 'node', [
 const testDirectory = mkdtempSync(join(tmpdir(), 'balcao-tests-'))
 try {
   const resultFile = join(testDirectory, 'results.json')
-  run('G3', 'api/vitest.config.mts', resolve('api'), 'node', [
+  run('G3', 'api/vitest.config.mts', resolve('api'), process.execPath, [
     'node_modules/vitest/vitest.mjs', 'run', '--reporter=json', '--outputFile=' + resultFile,
   ], () => {
     for (const test of JSON.parse(readFileSync(resultFile, 'utf8')).testResults) {
@@ -119,7 +119,10 @@ function architecture() {
         while (ts.isParenthesizedExpression(base)) base = base.expression
         if (pkg === 'web') return ts.isMetaProperty(base) && base.keywordToken === ts.SyntaxKind.ImportKeyword
         return (ts.isIdentifier(base) && processNames.has(base.text)) ||
-          (property(base, 'process') && ts.isIdentifier(base.expression) && ['global', 'globalThis'].includes(base.expression.text))
+          (property(base, 'process') && ts.isIdentifier(base.expression) && ['global', 'globalThis'].includes(base.expression.text)) ||
+          (ts.isCallExpression(base) && ts.isIdentifier(base.expression) && base.expression.text === 'require' &&
+            base.arguments.length === 1 && ts.isStringLiteralLike(base.arguments[0]) &&
+            ['process', 'node:process'].includes(base.arguments[0].text))
       }
       function visit(node) {
         for (const literal of moduleNames(node)) {
@@ -134,6 +137,7 @@ function architecture() {
           if (packageImport(specifier, 'openai') && !within(file, 'api/src/integrations')) report('G7', file, specifier)
           if (pkg === 'web' && within(target, 'api')) report('G8', file, specifier)
           if (src && pkg === 'api' && prisma && !within(file, 'api/src/repositories')) report('G12', file, specifier)
+          if (within(file, 'api/src/http') && within(target, 'api/src/integrations')) report('G13', file, specifier)
         }
         if (checkEnvironment && property(node, 'env') && isEnvironmentBase(node.expression)) envViolation(node)
         if (checkEnvironment && ts.isVariableDeclaration(node) && node.initializer &&
@@ -143,16 +147,23 @@ function architecture() {
             if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === 'env') envViolation(element)
           }
         }
-        if (src) {
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+      if (src) {
+        const seenComments = new Set()
+        const scanComments = node => {
           for (const comment of [...(ts.getLeadingCommentRanges(source.text, node.pos) ?? []), ...(ts.getTrailingCommentRanges(source.text, node.end) ?? [])]) {
+            if (seenComments.has(comment.pos)) continue
+            seenComments.add(comment.pos)
             if (/@ts-(ignore|expect-error|nocheck)\b|eslint-disable\b/.test(source.text.slice(comment.pos, comment.end))) {
               report('G11', file, String(source.getLineAndCharacterOfPosition(comment.pos).line + 1))
             }
           }
+          for (const child of node.getChildren(source)) scanComments(child)
         }
-        ts.forEachChild(node, visit)
+        scanComments(source)
       }
-      visit(source)
     }
   }
   const index = new Map()
@@ -192,11 +203,11 @@ function architecture() {
 try {
   architecture()
 } catch (error) {
-  report('G4–G9/G11/G12', 'scripts/gates.mjs', 'falha na análise')
+  report('G4–G9/G11–G13', 'scripts/gates.mjs', 'falha na análise')
   console.error(error)
 }
 
-run('G10', 'knip.json', root, 'node', [
+run('G10', 'knip.json', root, process.execPath, [
   'node_modules/knip/bin/knip.js', '--reporter', 'json', '--no-config-hints', '--no-exit-code', '--workspace', 'api', '--workspace', 'web',
 ], output => {
   const { files, issues } = JSON.parse(output)
@@ -214,4 +225,4 @@ run('G10', 'knip.json', root, 'node', [
 
 for (const finding of [...findings].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) console.error(finding)
 if (findings.size) process.exitCode = 1
-else console.log('G1–G12 passaram.')
+else console.log('G1–G13 passaram.')

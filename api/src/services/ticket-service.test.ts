@@ -5,6 +5,7 @@ import { formatTicketRef } from './notification-service'
 import { CurrentUser, Ticket } from '../domain/ticket'
 import { TicketFilter, TicketRepository, TicketUpdate } from '../repositories/ticket-repository'
 import { Reply, ReplyRepository } from '../repositories/reply-repository'
+import type { UserRepository } from '../repositories/user-repository'
 
 class FakeTicketRepository implements TicketRepository {
   items: Ticket[] = []
@@ -78,12 +79,24 @@ async function expectHttpError(promise: Promise<unknown>, status: number, code: 
 describe('TicketService', () => {
   let tickets: FakeTicketRepository
   let replies: FakeReplyRepository
+  let users: Pick<UserRepository, 'findById'>
+  let suggestCalls: Array<{ customerName: string; title: string; description: string }>
   let service: TicketService
 
   beforeEach(() => {
     tickets = new FakeTicketRepository()
     replies = new FakeReplyRepository()
-    service = new TicketService(tickets, replies)
+    users = {
+      async findById(id: string) {
+        if (id !== 'c1') return null
+        return { id: 'c1', name: 'Carlos Cliente', email: 'c1@balcao.dev', passwordHash: 'hash', role: 'customer', createdAt: new Date() }
+      },
+    }
+    suggestCalls = []
+    service = new TicketService(tickets, replies, users, async (input) => {
+      suggestCalls.push(input)
+      return `Olá, ${input.customerName}!`
+    })
   })
 
   const valid = { title: 'Problema no app', description: 'O aplicativo fecha sozinho ao abrir' }
@@ -180,5 +193,19 @@ describe('TicketService', () => {
 
   it('formata a referência do chamado', () => {
     expect(formatTicketRef({ id: 'abcdef123456', title: 'Teste' })).toBe('#abcdef12 (Teste)')
+  })
+
+  it('cliente não pede sugestão de resposta', async () => {
+    const ticket = await service.create(customer, valid)
+    await expectHttpError(service.suggestReply(customer, ticket.id), 403, 'forbidden')
+  })
+
+  it('atendente gera sugestão com o nome do cliente e fallback quando ausente', async () => {
+    const known = await service.create(customer, valid)
+    const unknown = await service.create(otherCustomer, valid)
+
+    await expect(service.suggestReply(agent, known.id)).resolves.toBe('Olá, Carlos Cliente!')
+    await expect(service.suggestReply(admin, unknown.id)).resolves.toBe('Olá, cliente!')
+    expect(suggestCalls).toHaveLength(2)
   })
 })

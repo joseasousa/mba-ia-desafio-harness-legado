@@ -17,8 +17,8 @@ e worker próprios. A IA começa em modo fake, sem chave.
 
 ## Camadas
 
-- HTTP adapta requests e responses e recebe serviços. Prisma e repositórios
-  ficam fora da camada HTTP.
+- HTTP adapta requests e responses e recebe serviços. Prisma, repositórios e
+  integrações ficam fora da camada HTTP.
 - Serviços usam tipos de domínio e repositórios, sem Express, Multer ou HTTP.
 - Em `api/src/`, Prisma fica nos repositórios e OpenAI nas integrações.
 - A leitura do ambiente fica em `api/src/config/` e `web/src/config/`.

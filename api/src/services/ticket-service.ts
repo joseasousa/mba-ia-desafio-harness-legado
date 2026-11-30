@@ -3,7 +3,10 @@ import { HttpError } from '../domain/http-error'
 import { CurrentUser, Ticket, TICKET_STATUSES, TicketStatus } from '../domain/ticket'
 import { TicketRepository } from '../repositories/ticket-repository'
 import { ReplyRepository } from '../repositories/reply-repository'
+import type { UserRepository } from '../repositories/user-repository'
 import { notifyAssignee } from './notification-service'
+
+type SuggestReply = (input: { customerName: string; title: string; description: string }) => Promise<string | null>
 
 const PAGE_SIZE = 20
 
@@ -24,6 +27,8 @@ export class TicketService {
   constructor(
     private tickets: TicketRepository,
     private replies: ReplyRepository,
+    private users: Pick<UserRepository, 'findById'>,
+    private suggest: SuggestReply,
   ) {}
 
   async create(user: CurrentUser, input: unknown) {
@@ -104,5 +109,18 @@ export class TicketService {
       await this.tickets.update(id, { status: 'open' })
     }
     return reply
+  }
+
+  async suggestReply(user: CurrentUser, id: string) {
+    if (user.role === 'customer') {
+      throw new HttpError(403, 'forbidden', 'Só atendentes e admins podem pedir sugestão')
+    }
+    const ticket = await this.getById(user, id)
+    const customer = await this.users.findById(ticket.customerId)
+    return this.suggest({
+      customerName: customer ? customer.name : 'cliente',
+      title: ticket.title,
+      description: ticket.description,
+    })
   }
 }

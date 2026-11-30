@@ -1,15 +1,12 @@
 import { Router } from 'express'
 import multer from 'multer'
-import { HttpError } from '../../domain/http-error'
 import type { Ticket } from '../../domain/ticket'
-import { suggestReply } from '../../integrations/ai-client'
-import type { AuthService } from '../../services/auth-service'
 import { asyncHandler } from '../errors'
 import { requireAuth } from '../middlewares/auth'
 import { TicketService } from '../../services/ticket-service'
 import { AttachmentService } from '../../services/attachment-service'
 
-export function ticketRoutes(ticketService: TicketService, attachmentService: AttachmentService, authService: AuthService) {
+export function ticketRoutes(ticketService: TicketService, attachmentService: AttachmentService) {
   const router = Router()
   const upload = multer({ storage: multer.memoryStorage() })
 
@@ -106,16 +103,7 @@ export function ticketRoutes(ticketService: TicketService, attachmentService: At
   router.post(
     '/:id/suggest-reply',
     asyncHandler(async (req, res) => {
-      if (req.user.role === 'customer') {
-        throw new HttpError(403, 'forbidden', 'Só atendentes e admins podem pedir sugestão')
-      }
-      const ticket = await ticketService.getById(req.user, req.params.id)
-      const customer = await authService.findById(ticket.customerId)
-      const suggestion = await suggestReply({
-        customerName: customer ? customer.name : 'cliente',
-        title: ticket.title,
-        description: ticket.description,
-      })
+      const suggestion = await ticketService.suggestReply(req.user, req.params.id)
       res.json({ suggestion })
     }),
   )

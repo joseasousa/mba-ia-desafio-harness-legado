@@ -1,5 +1,6 @@
 import { runtime } from './config/env'
 import { createApp } from './http/app'
+import { suggestReply } from './integrations/ai-client'
 import { attachmentRepository } from './repositories/attachment-repository'
 import { replyRepository } from './repositories/reply-repository'
 import { ticketRepository } from './repositories/ticket-repository'
@@ -9,7 +10,7 @@ import { AuthService } from './services/auth-service'
 import { systemService } from './services/system-service'
 import { TicketService } from './services/ticket-service'
 
-const tickets = new TicketService(ticketRepository, replyRepository)
+const tickets = new TicketService(ticketRepository, replyRepository, userRepository, suggestReply)
 const app = createApp({
   auth: new AuthService(userRepository),
   tickets,

@@ -25,7 +25,7 @@ export function createApp(services: {
 
   app.use('/api/health', healthRoutes(services.system))
   app.use('/api/auth', authRoutes(services.auth))
-  app.use('/api/tickets', ticketRoutes(services.tickets, services.attachments, services.auth))
+  app.use('/api/tickets', ticketRoutes(services.tickets, services.attachments))
   app.use('/api/attachments', attachmentRoutes(services.attachments))
   app.use('/api/stats', statsRoutes(services.system))
 
